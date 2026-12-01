@@ -6920,7 +6920,7 @@ async function loadSchedule(){
  unit.replaceChildren(...scheduleOptions(units,"Todas as unidades",selected));
  if(!unit.value)unit.value="";
  const canAdd=units.some(u=>canInsertScheduleVisit(u.id));
- const canImport=units.some(u=>scheduleCan("insert",u.id));
+ const canImport=units.some(u=>canInsertScheduleVisit(u.id));
  const canReview=units.some(u=>scheduleCan("edit",u.id));
  $("scheduleWriteActions").classList.toggle("hidden",!canAdd&&!canReview);
  $("scheduleNew").classList.toggle("hidden",!canAdd);
@@ -7642,7 +7642,7 @@ function scheduleImportError(error){
 
 
 $("scheduleImport").onclick=()=>{
- if(!scheduleUnits().some(u=>scheduleCan("insert",u.id)))return;
+ if(!scheduleUnits().some(u=>canInsertScheduleVisit(u.id)))return;
  scheduleImportRequest++;
  scheduleImportBook=null;
  scheduleImportSource=null;
@@ -7698,7 +7698,7 @@ function configureScheduleImportSheet(){
  try{
   const source=scheduleReadSheet(scheduleImportBook,Number($("scheduleSheet").value));
   scheduleImportSource=source;
-  const units=scheduleUnits().filter(u=>scheduleCan("insert",u.id));
+  const units=scheduleUnits().filter(u=>canInsertScheduleVisit(u.id));
   const unitNames=[...new Set(source.rows.map(row=>row.unit))];
   source.excludedUnits=unitNames.filter(unit=>{
    const key=scheduleNormalize(unit);
@@ -7771,7 +7771,7 @@ $("scheduleCodeMapping").onchange=renderScheduleImportPreview;
 $("scheduleUnitMapping").onchange=renderScheduleImportPreview;
 $("scheduleImportSave").onclick=async()=>{
  const rows=scheduleImportRows;
- if(!rows.length||rows.some(row=>!scheduleCan("insert",row.unit_id)))return;
+ if(!rows.length||rows.some(row=>!canInsertScheduleVisit(row.unit_id)))return;
  const button=$("scheduleImportSave");
  const inputIds=["scheduleFile","scheduleSheet","scheduleImportTeam"];
  const inputs=[...inputIds.map($),...$("scheduleUnitMapping").querySelectorAll("select"),...$("scheduleCodeMapping").querySelectorAll("select")];
