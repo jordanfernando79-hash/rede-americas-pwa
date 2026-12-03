@@ -6779,23 +6779,24 @@ let scheduleImportRequest=0, scheduleReviewRows=[];
 
 
 function scheduleCan(action,unit=null){
- return ["admin","team","planning"].includes(profile?.role)&&hasAccess("cronogramas",action,unit)
+ if(profile?.role==="team"){
+  // No módulo Cronogramas, Equipe tem as mesmas ações operacionais do
+  // Administrador, restritas às unidades explicitamente autorizadas.
+  return !!profile?.active && !!unit && accessGrants.some(g=>
+   g.module==="cronogramas"&&g.unit_id===unit&&g.can_view);
+ }
+ return ["admin","planning"].includes(profile?.role)&&hasAccess("cronogramas",action,unit)
   &&hasAccess("cronogramas","view",unit);
 }
 
 
 function canInsertScheduleVisit(unit){
- if(profile?.role!=="team")return scheduleCan("insert",unit);
- return !!unit&&profile?.active!==false&&hasAccess("cronogramas","view",unit)
-  &&accessGrants.some(g=>g.module==="cronogramas"&&g.unit_id===unit&&g.can_view);
+ return scheduleCan("insert",unit);
 }
 
 
 function canEditScheduleVisit(row,unit=row.unit_id){
- if(profile?.role!=="team")return scheduleCan("edit",unit);
- return row.published&&[1,2,3].includes(Number(row.team))
-  &&["planned","done"].includes(row.status)
-  &&accessGrants.some(g=>g.module==="cronogramas"&&g.unit_id===unit&&g.can_view);
+ return scheduleCan("edit",row.unit_id)&&scheduleCan("edit",unit);
 }
 
 
@@ -7087,14 +7088,12 @@ function scheduleCommentStatusLabel(comment){
 
 
 function canInsertScheduleComment(unit){
- if(profile?.role!=="team")return scheduleCan("insert",unit);
- return !!profile?.active&&accessGrants.some(g=>g.module==="cronogramas"&&g.unit_id===unit&&g.can_view);
+ return scheduleCan("insert",unit);
 }
 
 
 function canRecordScheduleComment(unit){
- if(profile?.role!=="team")return scheduleCan("edit",unit);
- return accessGrants.some(g=>g.module==="cronogramas"&&g.unit_id===unit&&g.can_view);
+ return scheduleCan("edit",unit);
 }
 
 
@@ -7342,10 +7341,9 @@ function openScheduleEditor(row=null){
  $("scheduleEditDate").value=row?.visit_date||(today.slice(0,7)===first.slice(0,7)?today:first);
  const teamSelect=$("scheduleEditTeam");
  const supportOption=teamSelect.querySelector('option[value="4"]');
- supportOption.disabled=profile?.role==="team";
- supportOption.hidden=supportOption.disabled;
+ supportOption.disabled=false;
+ supportOption.hidden=false;
  teamSelect.value=row?.team||$("scheduleTeam").value||"1";
- if(profile?.role==="team"&&!["1","2","3"].includes(teamSelect.value))teamSelect.value="1";
  $("scheduleEditUnit").replaceChildren(...scheduleOptions(units,"Selecione",row?.unit_id||$("scheduleUnit").value));
  $("scheduleEditStatus").value=row?.status==="done"?"done":"planned";
  $("scheduleEditLegacy").classList.add("hidden");
@@ -7375,10 +7373,8 @@ $("scheduleEditForm").onsubmit=async event=>{
  if(!scheduleStatusKeys.includes(values.status)||!scheduleUnits().some(unit=>unit.id===values.unit_id))return;
  if(row){
   if(!canEditScheduleVisit(row)||!canEditScheduleVisit(row,values.unit_id))return;
-  if(profile?.role==="team"&&![1,2,3].includes(values.team))return;
  }else{
   if(!canInsertScheduleVisit(values.unit_id))return;
-  if(profile?.role==="team"&&![1,2,3].includes(values.team))return;
  }
  if(values.team===4&&!values.description){
   $("scheduleEditNotice").textContent="Informe a descrição do atendimento de suporte.";
@@ -7424,7 +7420,7 @@ $("scheduleEditForm").onsubmit=async event=>{
   if($("scheduleUnit").value&&$("scheduleUnit").value!==values.unit_id)$("scheduleUnit").value="";
   if($("scheduleTeam").value&&Number($("scheduleTeam").value)!==values.team)$("scheduleTeam").value="";
   await loadSchedule();
-  message($("appMessage"),row?.published?"Programação atualizada.":profile?.role==="team"?"Atendimento agendado como rascunho. Aguarda revisão e publicação.":"Rascunho salvo.","ok");
+  message($("appMessage"),row?.published?"Programação atualizada.":"Rascunho salvo. Você pode revisar e publicar no módulo Cronogramas.","ok");
  }finally{
   save.disabled=false;
   $("scheduleDiscard").disabled=false;
