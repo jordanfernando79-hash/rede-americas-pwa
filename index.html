@@ -1476,6 +1476,20 @@ main{max-width:1580px;padding:18px 20px 60px}
 
 </style>
 <style>
+#documentModuleView>.filters{
+ display:grid;
+ grid-template-columns:minmax(180px,2fr) minmax(155px,1fr) minmax(190px,1fr) auto;
+ align-items:center;
+}
+#documentModuleView .document-tools{min-width:220px}
+@container app-layout (max-width:1100px){
+ #documentModuleView>.filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #documentModuleView .document-tools{grid-column:1/-1}
+}
+@container app-layout (max-width:600px){
+ #documentModuleView>.filters{grid-template-columns:minmax(0,1fr)}
+ #documentModuleView .document-tools{grid-column:auto;min-width:0}
+}
 .unit-technical-dialog{width:min(900px,94vw);max-width:94vw;max-height:90dvh;overflow:auto;padding:24px;border:1px solid #cadbe8;border-radius:18px}
 .unit-technical-dialog::backdrop{background:rgba(12,35,53,.55)}
 .unit-technical-dialog h2{font-size:1.25rem;margin:0;overflow-wrap:anywhere}
@@ -2467,7 +2481,7 @@ main{max-width:1580px;padding:18px 20px 60px}
 
 
 <div class="filters">
-<input id="documentSearch" placeholder="Buscar documento...">
+<input id="documentSearch" placeholder="Buscar documento ou funcionário...">
 <select id="documentCategoryFilter">
 <option value="">Todas as categorias</option>
 <option>ART</option>
@@ -2478,6 +2492,12 @@ main{max-width:1580px;padding:18px 20px 60px}
 <option>POPs</option>
 <option>Contrato</option>
 <option>Plantas</option><option>Manuais técnicos</option></select>
+<select id="documentValidityFilter" aria-label="Filtrar documentos pela validade">
+<option value="all">Todas as validades</option>
+<option value="expired">Somente vencidos</option>
+<option value="soon">Vencem nos próximos 30 dias</option>
+<option value="no_date">Sem validade informada</option>
+</select>
 <div class="document-tools">
 <button id="selectAllDocuments" type="button" class="secondary">Selecionar todos</button>
 <button id="deleteSelectedDocuments" type="button" class="danger">Excluir selecionados</button>
@@ -2491,6 +2511,7 @@ main{max-width:1580px;padding:18px 20px 60px}
 
 
 
+<div id="documentValiditySummary" class="muted" role="status" aria-live="polite" style="margin:-3px 0 10px;font-size:13px"></div>
 <div id="documentList" class="record-list">
 <div class="empty">Selecione uma unidade.</div>
 </div>
@@ -13309,40 +13330,50 @@ function documentSearchNormalize(value){
 }
 
 
+function documentTodayISO(){
+ // Usa o fuso da operação para evitar diferenças entre computadores.
+ return new Intl.DateTimeFormat("sv-SE",{
+  timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"
+ }).format(new Date());
+}
+
+function documentValidityState(d,today){
+ if(!d.valid_until)return "no_date";
+ const expiry=String(d.valid_until).slice(0,10);
+ if(expiry<today)return "expired";
+ const limit=new Date(today+"T12:00:00Z");
+ limit.setUTCDate(limit.getUTCDate()+30);
+ if(expiry<=limit.toISOString().slice(0,10))return "soon";
+ return "valid";
+}
+
 function filteredDocuments(){
  const q=documentSearchNormalize($("documentSearch").value);
  const category=$("documentCategoryFilter").value;
+ const validity=$("documentValidityFilter").value;
+ const today=documentTodayISO();
 
+ const allowed=accessibleUnitIdsForModule("documentos");
+ const scoped=documents.filter(d=>unitId?d.unit_id===unitId:allowed.includes(d.unit_id));
+ const expiredCount=scoped.filter(d=>documentValidityState(d,today)==="expired").length;
+ $("documentValiditySummary").textContent=`${expiredCount} documento(s) vencido(s) no escopo selecionado • ${scoped.length} documento(s) cadastrado(s)`;
 
- return documents.filter(d=>{
+ return scoped.filter(d=>{
   const meta=documentFolderMetadata(d);
   const text=documentSearchNormalize([
-   d.title,
-   meta.description,
-   d.filename,
-   d.category,
-   meta.employee,
-   meta.norm,
-   d.equipment_ref,
-   d.revision,
-   documentUnitName(d.unit_id)
+   d.title,meta.description,d.filename,d.category,meta.employee,
+   meta.norm,d.equipment_ref,d.revision,documentUnitName(d.unit_id)
   ].filter(Boolean).join(" "));
-
-
+  const state=documentValidityState(d,today);
   return (!q||text.includes(q))
-   &&(!category||d.category===category);
+    && (!category||d.category===category)
+    && (validity==="all"||state===validity);
  });
 }
 
-
-
-
-
-
-
-
 $("documentSearch").addEventListener("input",renderDocuments);
 $("documentCategoryFilter").addEventListener("change",renderDocuments);
+$("documentValidityFilter").addEventListener("change",renderDocuments);
 
 
 
@@ -13575,10 +13606,10 @@ function renderDocuments(){
  const list=$("documentList");list.replaceChildren();
  $("selectAllDocuments").textContent="Selecionar todos";
  const data=filteredDocuments();
- const searching=!!$("documentSearch").value.trim();
+ const searching=!!$("documentSearch").value.trim()||$("documentValidityFilter").value!=="all";
  const categoryFilter=$("documentCategoryFilter").value;
  const note=document.createElement("p");note.className="document-folder-note";
- note.textContent=searching?"Resultados da busca. As pastas correspondentes foram abertas automaticamente.":"Abra uma unidade e uma categoria. Em NRs: funcionário → NR/SEP. Documentos antigos sem classificação ficam pendentes até serem editados.";
+ note.textContent=searching?"Resultados filtrados: as pastas correspondentes foram abertas automaticamente.":"Abra uma unidade e uma categoria. Em NRs: funcionário → NR/SEP. Documentos antigos sem classificação ficam pendentes até serem editados.";
  list.append(note);
  const allowed=accessibleUnitIdsForModule("documentos");
  const units=allUnits.filter(u=>unitId?u.id===unitId:allowed.includes(u.id)).sort((a,b)=>a.name.localeCompare(b.name,"pt-BR"));
@@ -13630,7 +13661,7 @@ function renderDocuments(){
    if(!categoryDocs.length)documentFolderEmpty(categoryBody,"Cadastre um documento de NRs e informe o funcionário e a norma para criar suas pastas.");
   }
  }
- if(!shown)documentFolderEmpty(list,"Nenhum documento encontrado ou nenhuma unidade acessível.");
+ if(!shown)documentFolderEmpty(list,"Nenhum documento corresponde aos filtros selecionados.");
  $("selectAllDocuments").textContent="Selecionar todos";
 }
 
