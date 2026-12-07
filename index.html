@@ -3023,7 +3023,7 @@ main{max-width:1580px;padding:18px 20px 60px}
 </div>
 <div class="full" id="budgetEvidenceSection">
  <h3 style="margin-bottom:6px">Evidências fotográficas do problema</h3>
- <p class="muted">Até quatro fotos (JPG, PNG ou WEBP). As duas primeiras são utilizadas no Follow PDF. Cadastre ao menos duas fotos para gerar o Follow. As evidências permanecem após sincronização do Excel.</p>
+ <p class="muted">Até quatro fotos (JPG, PNG ou WEBP). Até quatro fotos são utilizadas no Follow PDF, em uma única página por orçamento. Cadastre ao menos duas fotos para gerar o Follow. As evidências permanecem após sincronização do Excel.</p>
  <div id="budgetEvidenceGrid" class="budget-evidence-grid"></div>
  <p id="budgetEvidenceMessage" role="status" class="muted"></p>
 </div>
@@ -4519,7 +4519,7 @@ main{max-width:1580px;padding:18px 20px 60px}
 
 <dialog id="budgetFollowDialog" class="budget-follow-dialog" aria-labelledby="budgetFollowTitle">
   <h2 id="budgetFollowTitle">Follow Executivo de Orçamentos</h2>
-  <p class="muted">Revise os orçamentos selecionados. Cada unidade gera um PDF próprio, com resumo financeiro e detalhes dos itens.</p>
+  <p class="muted">Revise os orçamentos selecionados. Cada unidade gera um PDF próprio, sem capa, com uma página por orçamento e até quatro fotos do problema por item.</p>
   <label for="budgetFollowDate">Data do follow</label>
   <input id="budgetFollowDate" type="date" required>
   <div id="budgetFollowReview"></div>
@@ -17687,81 +17687,73 @@ function budgetFollowReview(){
 }
 function budgetFollowPdf(group,date){
  const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4',compress:true});
- doc.addFileToVFS('FollowSans-Regular.ttf',followFontRegular);doc.addFont('FollowSans-Regular.ttf','FollowSans','normal');
- doc.addFileToVFS('FollowSans-Bold.ttf',followFontBold);doc.addFont('FollowSans-Bold.ttf','FollowSans','bold');
+ doc.addFileToVFS('FollowSans-Regular.ttf',followFontRegular);
+ doc.addFont('FollowSans-Regular.ttf','FollowSans','normal');
+ doc.addFileToVFS('FollowSans-Bold.ttf',followFontBold);
+ doc.addFont('FollowSans-Bold.ttf','FollowSans','bold');
  const all=group.rows.slice().sort((a,b)=>(a.quote_number||'').localeCompare(b.quote_number||'','pt-BR'));
- const totals=budgetFollowTotals(all),dateBr=date.split('-').reverse().join('/');
- function text(value,x,y,maxWidth,size=10,bold=false,color=[29,54,71]){
-  doc.setFont('FollowSans',bold?'bold':'normal');doc.setFontSize(size);doc.setTextColor(...color);
-  return doc.splitTextToSize(String(value??'—'),maxWidth);
+ const dateBr=date.split('-').reverse().join('/');
+ const W=182, left=14;
+ function lines(value,width,size=9,bold=false){
+  doc.setFont('FollowSans',bold?'bold':'normal');doc.setFontSize(size);
+  return doc.splitTextToSize(String(value??'—'),width);
  }
- function draw(value,x,y,maxWidth,size=10,bold=false,color){const lines=text(value,x,y,maxWidth,size,bold,color);doc.text(lines,x,y,{lineHeightFactor:1.3});return lines.length*size*.46;}
- function header(title,subtitle){
-  doc.setFillColor(14,49,75);doc.rect(0,0,210,33,'F');
-  draw(title,14,14,182,16,true,[255,255,255]);draw(subtitle,14,25,182,9,false,[235,246,251]);
+ function print(value,x,y,width,size=9,bold=false,color=[29,54,71],maxLines=999){
+  let arr=lines(value,width,size,bold);
+  if(arr.length>maxLines){arr=arr.slice(0,maxLines);arr[arr.length-1]=arr[arr.length-1].replace(/\s+$/,'')+'…';}
+  doc.setTextColor(...color);doc.setFont('FollowSans',bold?'bold':'normal');doc.setFontSize(size);
+  doc.text(arr,x,y,{lineHeightFactor:1.22});
+  return arr.length*size*.42;
  }
- function footer(page,allPages){doc.setDrawColor(211,224,231);doc.line(14,282,196,282);draw('Rede Américas | Gestão de Manutenção',14,289,160,8,false,[100,119,131]);draw(page+' / '+allPages,181,289,17,8,false,[100,119,131]);}
- // Página de abertura: síntese financeira por unidade.
- header('FOLLOW EXECUTIVO DE ORÇAMENTOS',group.name);
- draw('Data do follow: '+dateBr,14,44,175,10,true);
- const boxes=[['ORÇAMENTOS',String(all.length)],['VALOR TOTAL',moneyBr(totals.total)],['APROVADOS',moneyBr(totals.approvedValue)],['PENDENTES',moneyBr(totals.pendingValue)]];
- boxes.forEach(([label,value],i)=>{
-  const x=14+(i%2)*94,y=54+Math.floor(i/2)*34;
-  doc.setFillColor(239,246,250);doc.roundedRect(x,y,88,29,2,2,'F');
-  draw(label,x+4,y+9,79,8,true,[100,119,131]);draw(value,x+4,y+20,80,12,true,[22,102,145]);
- });
- draw('SITUAÇÃO DA CARTEIRA',14,134,175,11,true);
- draw('Aprovados: '+totals.approvedCount+'    |    Aguardando aprovação: '+totals.pendingCount+'    |    Executados: '+totals.executedCount,14,145,180,10);
- draw('RELAÇÃO DOS ORÇAMENTOS',14,165,175,10,true);
- let rowY=176;
- for(const r of all.slice(0,11)){
-  const description=(r.quote_number||'—')+'   '+(budgetIsApproved(r)?'[Aprovado]':'[Pendente]')+'   '+moneyBr(r.amount||0);
-  draw(description,15,rowY,180,9);rowY+=8;
+ function line(x1,y1,x2,y2){doc.setDrawColor(211,224,231);doc.line(x1,y1,x2,y2);}
+ function field(label,value,x,y,width=87){
+  doc.setFillColor(241,247,250);doc.roundedRect(x,y,width,15,1.5,1.5,'F');
+  print(label,x+3,y+4.5,width-6,7,true,[100,119,131],1);
+  print(value||'Não informado',x+3,y+11.7,width-6,8.4,true,[24,59,80],1);
  }
- if(all.length>11)draw('Mais '+(all.length-11)+' orçamento(s) detalhado(s) nas páginas seguintes.',14,274,180,9);
- footer(1,all.length+1);
  all.forEach((r,i)=>{
-  doc.addPage();header('FOLLOW EXECUTIVO DE ORÇAMENTOS',group.name);
-  draw('Orçamento nº '+(r.quote_number||'—'),14,44,176,13,true);
-  draw('Data do follow: '+dateBr,14,53,176,9);
-  const blocks=[
-   ['CLIENTE',r.client_name||'Não informado'],
-   ['CENTRO DE CUSTO',r.cost_center||allUnits.find(u=>u.id===r.unit_id)?.cost_center||'Não informado'],
-   ['EMISSÃO',r.issued_on?formatDate(r.issued_on):'Não informada'],
-   ['ENVIADO EM',r.sent_on?formatDate(r.sent_on):'Não informado'],
-   ['SITUAÇÃO',budgetIsApproved(r)?'Aprovado':'Aguardando aprovação'],
-   ['APROVADO EM',r.approved_on?formatDate(r.approved_on):'Não informado'],
-   ['EXECUÇÃO',r.executed?'Executado':'Não executado'],
-   ['PEDIDO DE COMPRA',r.purchase_order||'Não informado']
-  ];
-  blocks.forEach(([label,value],j)=>{
-   const x=14+(j%2)*94,y=61+Math.floor(j/2)*20;
-   doc.setFillColor(240,246,249);doc.roundedRect(x,y,88,18,2,2,'F');
-   draw(label,x+4,y+6,80,7,true,[100,119,131]);
-   const lines=text(value,x+4,y+13,80,8.8,true,[29,54,71]);
-   doc.text(lines.slice(0,1),x+4,y+13,{lineHeightFactor:1.15});
-  });
-  draw('VALOR ORÇADO',14,146,180,9,true,[100,119,131]);
-  draw(moneyBr(r.amount||0),14,158,180,14,true,[22,102,145]);
-  draw('ESCOPO DO ORÇAMENTO',14,170,180,9.5,true);
-  const description=String(r.scope||'Não informado');
-  let font=8.5,lines;
-  do{doc.setFont('FollowSans','normal');doc.setFontSize(font);lines=doc.splitTextToSize(description,180);if(lines.length*font*.44<=23)break;font-=.25;}while(font>=7);
-  if(font<7){font=7;lines=lines.slice(0,7);lines[lines.length-1]+=' …';}
-  doc.setTextColor(29,54,71);doc.setFontSize(font);doc.text(lines,14,179,{lineHeightFactor:1.12});
-  const photoRows=(group.photos?.get(r.id)||[]).slice(0,2);
-  doc.setFontSize(9);doc.setFont('FollowSans','bold');doc.setTextColor(29,54,71);
-  doc.text('EVIDÊNCIAS FOTOGRÁFICAS DO PROBLEMA',14,213);
-  photoRows.forEach((p,j)=>{
-   const x=14+j*94, y=217, w=88, h=53;
-   doc.setFillColor(241,246,250);doc.roundedRect(x,y,w,h,1,1,'F');
+  if(i>0)doc.addPage();
+  // Cada orçamento usa exatamente uma página A4, sem capa e sem página-síntese.
+  doc.setFillColor(14,49,75);doc.rect(0,0,210,28,'F');
+  print('FOLLOW EXECUTIVO DE ORÇAMENTOS',left,11,W,14,true,[255,255,255],1);
+  print(group.name+'   |   '+dateBr,left,21,W,8.5,false,[235,246,251],1);
+  print('ORÇAMENTO Nº '+(r.quote_number||'—'),left,37,W,12.5,true);
+  // Identificação e situação financeira, organizadas em linhas curtas.
+  field('CLIENTE',r.client_name||'Não informado',14,42);
+  field('CENTRO DE CUSTO',r.cost_center||allUnits.find(u=>u.id===r.unit_id)?.cost_center||'Não informado',109,42);
+  field('EMISSÃO',r.issued_on?formatDate(r.issued_on):'Não informada',14,59);
+  field('ENVIADO EM',r.sent_on?formatDate(r.sent_on):'Não informado',109,59);
+  field('SITUAÇÃO',budgetIsApproved(r)?'Aprovado':'Aguardando aprovação',14,76);
+  field('APROVADO EM',r.approved_on?formatDate(r.approved_on):'Não informado',109,76);
+  field('EXECUÇÃO',r.executed?'Executado':'Não executado',14,93);
+  field('PEDIDO DE COMPRA',r.purchase_order||'Não informado',109,93);
+  doc.setFillColor(229,242,248);doc.roundedRect(14,111,W,15,1.6,1.6,'F');
+  print('VALOR ORÇADO',18,117,45,8,true,[100,119,131],1);
+  print(moneyBr(r.amount||0),69,120,121,13,true,[18,99,145],1);
+  print('ESCOPO / JUSTIFICATIVA DO ORÇAMENTO',14,134,W,9.5,true);
+  // Texto em altura controlada. Preserva todos os campos de identificação e as fotos.
+  const scope=String(r.scope||'Escopo não informado');
+  let scopeSize=8.5,scopeLines;
+  for(;scopeSize>=6.75;scopeSize-=.25){scopeLines=lines(scope,W,scopeSize);if(scopeLines.length*scopeSize*.42<=25)break;}
+  if(scopeSize<6.75)scopeSize=6.75;
+  print(scope,14,140,W,scopeSize,false,[29,54,71],Math.floor(25/(scopeSize*.42)));
+  line(14,168,196,168);
+  const photos=(group.photos?.get(r.id)||[]).slice(0,4);
+  print('EVIDÊNCIAS FOTOGRÁFICAS DO PROBLEMA',14,174,W,9.5,true);
+  // Grade 2 x 2: até quatro fotografias com legendas individuais.
+  const positions=[[14,179],[109,179],[14,230],[109,230]];
+  photos.forEach((p,j)=>{
+   const [x,y]=positions[j],w=87,h=41;
+   doc.setFillColor(243,247,250);doc.roundedRect(x,y,w,h,1.5,1.5,'F');
    const props=doc.getImageProperties(p.dataUrl);
-   const ratio=Math.min((w-2)/props.width,(h-2)/props.height);
-   const iw=props.width*ratio,ih=props.height*ratio;
+   const fit=Math.min((w-2)/props.width,(h-2)/props.height);
+   const iw=props.width*fit,ih=props.height*fit;
    doc.addImage(p.dataUrl,'JPEG',x+(w-iw)/2,y+(h-ih)/2,iw,ih);
-   doc.setFont('FollowSans','normal');doc.setFontSize(7.5);doc.setTextColor(29,54,71);doc.text(doc.splitTextToSize((p.caption||'Foto '+p.slot).slice(0,90),w).slice(0,1),x,277);
+   print(p.caption||'Foto '+p.slot,x,y+45,w,7.3,false,[60,86,102],1);
   });
-  footer(i+2,all.length+1);
+  line(14,282,196,282);
+  print('Rede Américas | Gestão de Manutenção',14,289,153,8,false,[100,119,131],1);
+  print((i+1)+' / '+all.length,177,289,19,8,false,[100,119,131],1);
  });
  return doc;
 }
@@ -17771,7 +17763,7 @@ function budgetFollowSnapshot(group){
   unit_name:budgetUnitName(r),client:r.client_name||null,cost_center:r.cost_center||null,
   issued_on:r.issued_on||null,sent_on:r.sent_on||null,approved_on:r.approved_on||null,
   executed:!!r.executed,approved:budgetIsApproved(r),purchase_order:r.purchase_order||null,
-  scope:r.scope||null,amount:Number(r.amount||0),photo_count:2
+  scope:r.scope||null,amount:Number(r.amount||0),photo_count:(group.photos?.get(r.id)||[]).length
  }));
 }
 async function budgetFollowGenerate(key){
