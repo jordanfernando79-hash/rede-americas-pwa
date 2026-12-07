@@ -1504,6 +1504,14 @@ main{max-width:1580px;padding:18px 20px 60px}
 .unit-technical-dialog [aria-pressed=true]{background:#143e59;color:white}
 .unit-technical-card .actions{flex-wrap:wrap}
 @media(max-width:600px){.unit-technical-dialog{padding:16px}.unit-technical-fields{grid-template-columns:1fr}.unit-technical-dialog .actions{flex-wrap:wrap}}
+</style><style id="budgetPhotoStyles">
+.budget-evidence-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
+.budget-evidence-slot{border:1px solid #cddfe9;background:#f7fbfd;padding:12px;border-radius:12px;min-width:0}
+.budget-evidence-slot img{display:block;width:100%;height:155px;object-fit:contain;background:#eaf1f5;border-radius:8px;margin:8px 0}
+.budget-evidence-slot input[type=file]{padding:7px;max-width:100%}
+.budget-evidence-slot input[type=checkbox]{width:18px;height:18px}
+.budget-evidence-slot .photo-remove{display:flex;align-items:center;gap:8px;font-weight:600}
+@media(max-width:580px){.budget-evidence-grid{grid-template-columns:1fr}}
 </style><style id="budgetFollowStyles">
 .budget-follow-dialog{width:min(900px,94vw);max-height:90dvh;overflow:auto;border:1px solid #cddfea;border-radius:18px;padding:24px;color:#12364e}
 .budget-follow-dialog::backdrop{background:#092b45a6}
@@ -3012,6 +3020,12 @@ main{max-width:1580px;padding:18px 20px 60px}
 <label>Pedido de Compra</label>
 <input id="budgetPurchaseOrder" maxlength="100" placeholder="Ex.: 4504927226 ou C000708176">
 <div class="muted" style="margin-top:5px">O orçamento será considerado aprovado somente quando este campo contiver um número de pedido.</div>
+</div>
+<div class="full" id="budgetEvidenceSection">
+ <h3 style="margin-bottom:6px">Evidências fotográficas do problema</h3>
+ <p class="muted">Até quatro fotos (JPG, PNG ou WEBP). As duas primeiras são utilizadas no Follow PDF. Cadastre ao menos duas fotos para gerar o Follow. As evidências permanecem após sincronização do Excel.</p>
+ <div id="budgetEvidenceGrid" class="budget-evidence-grid"></div>
+ <p id="budgetEvidenceMessage" role="status" class="muted"></p>
 </div>
 <div class="full" id="budgetAttachmentsInEdit">
  <button type="button" class="secondary" id="budgetAttachmentsInEditButton">Visualizar / inserir PDFs</button>
@@ -17132,6 +17146,115 @@ $("cancelBudgetDialog").onclick=()=>$("budgetDialog").close();
 
 
 
+/* Evidências fotográficas vinculadas ao orçamento e preservadas na sincronização Excel. */
+let budgetEvidenceToken=0;
+let budgetEvidenceOriginal=[];
+let budgetEvidenceLoading=false;
+const budgetPhotoBucket='budget-photos';
+function budgetEvidenceUi(){
+ const grid=$('budgetEvidenceGrid');grid.replaceChildren();
+ for(let slot=1;slot<=4;slot++){
+  const item=document.createElement('div');item.className='budget-evidence-slot';item.dataset.slot=String(slot);
+  item.innerHTML=`<strong>Foto ${slot}${slot<=2?' — principal':' — complementar'}</strong>
+   <img class="budget-evidence-preview hidden" alt="Prévia da foto ${slot}">
+   <p class="muted budget-evidence-state">Nenhuma foto cadastrada.</p>
+   <label>Selecionar ou substituir imagem<input type="file" accept="image/jpeg,image/png,image/webp" class="budget-evidence-file"></label>
+   <label>Legenda<input type="text" maxlength="180" class="budget-evidence-caption" placeholder="Descreva o problema registrado na foto"></label>
+   <label class="photo-remove"><input type="checkbox" class="budget-evidence-remove"> Excluir fotografia existente</label>`;
+  const input=item.querySelector('.budget-evidence-file');
+  input.addEventListener('change',()=>{
+   const file=input.files?.[0],img=item.querySelector('img'),label=item.querySelector('.budget-evidence-state');
+   if(!file)return;
+   if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>15*1024*1024){
+    input.value='';message($('budgetEvidenceMessage'),'Escolha JPG, PNG ou WEBP de até 15 MB.','err');return;
+   }
+   const reader=new FileReader();reader.onload=()=>{img.src=reader.result;img.classList.remove('hidden');label.textContent='Nova imagem selecionada.';};reader.readAsDataURL(file);
+   item.querySelector('.budget-evidence-remove').checked=false;
+  });
+  grid.appendChild(item);
+ }
+}
+async function budgetEvidenceLoad(budgetId){
+ const token=++budgetEvidenceToken;
+ budgetEvidenceLoading=!!budgetId;
+ budgetEvidenceUi();budgetEvidenceOriginal=[];
+ if(!budgetId)return;
+ $('budgetEvidenceMessage').textContent='Carregando fotografias…';
+ const {data,error}=await db.from('budget_photos').select('*').eq('budget_id',budgetId).order('slot');
+ if(token!==budgetEvidenceToken)return;
+ if(error){budgetEvidenceLoading=false;message($('budgetEvidenceMessage'),'Erro ao carregar fotos: '+error.message,'err');return;}
+ budgetEvidenceOriginal=data||[];
+ for(const record of budgetEvidenceOriginal){
+  const el=$('budgetEvidenceGrid').querySelector(`[data-slot="${record.slot}"]`);if(!el)continue;
+  el.querySelector('.budget-evidence-caption').value=record.caption||'';
+  el.querySelector('.budget-evidence-state').textContent='Foto cadastrada.';
+  const {data:url}=await db.storage.from(budgetPhotoBucket).createSignedUrl(record.storage_path,600);
+  if(token!==budgetEvidenceToken)return;
+  if(url?.signedUrl){const img=el.querySelector('img');img.src=url.signedUrl;img.classList.remove('hidden');}
+ }
+ if(token===budgetEvidenceToken){budgetEvidenceLoading=false;$('budgetEvidenceMessage').textContent=`${budgetEvidenceOriginal.length} foto(s) cadastrada(s).`;}
+}
+async function budgetEvidenceJpeg(file){
+ if(file.size>15*1024*1024)throw new Error('Uma das fotografias excede 15 MB.');
+ if(!['image/jpeg','image/png','image/webp'].includes(file.type))throw new Error('Fotografia em formato inválido.');
+ const url=URL.createObjectURL(file);
+ try{
+  const img=new Image();img.src=url;await img.decode();
+  if(!img.naturalWidth||!img.naturalHeight)throw new Error('A imagem não pôde ser aberta.');
+  const scale=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight));
+  const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+  const ctx=canvas.getContext('2d');ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);
+  const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('Falha ao converter fotografia.')),'image/jpeg',.83));
+  if(blob.size>8*1024*1024)throw new Error('Fotografia convertida excede 8 MB.');
+  return blob;
+ }finally{URL.revokeObjectURL(url);}
+}
+async function budgetEvidenceSave(budgetId){
+ const slots=[...$('budgetEvidenceGrid').querySelectorAll('.budget-evidence-slot')];
+ const originals=new Map(budgetEvidenceOriginal.map(r=>[r.slot,r]));
+ for(const el of slots){
+  const slot=Number(el.dataset.slot),file=el.querySelector('.budget-evidence-file').files?.[0],remove=el.querySelector('.budget-evidence-remove').checked;
+  const caption=el.querySelector('.budget-evidence-caption').value.trim(),old=originals.get(slot);
+  if(!file&&!remove&&(!old||caption===(old.caption||'')))continue;
+  if(file&&!remove){
+   const jpeg=await budgetEvidenceJpeg(file);
+   const path=`${budgetId}/${slot}_${crypto.randomUUID()}.jpg`;
+   const {error:uploadError}=await db.storage.from(budgetPhotoBucket).upload(path,jpeg,{contentType:'image/jpeg',upsert:false,cacheControl:'0'});
+   if(uploadError)throw uploadError;
+   const {error:saveError}=await db.from('budget_photos').upsert({budget_id:budgetId,slot,storage_path:path,caption,mime_type:'image/jpeg',updated_by:session.user.id,updated_at:new Date().toISOString()},{onConflict:'budget_id,slot'});
+   if(saveError){await db.storage.from(budgetPhotoBucket).remove([path]);throw saveError;}
+   if(old?.storage_path)await db.storage.from(budgetPhotoBucket).remove([old.storage_path]);
+  }else if(remove&&old){
+   const {error:delError}=await db.from('budget_photos').delete().eq('budget_id',budgetId).eq('slot',slot);
+   if(delError)throw delError;
+   await db.storage.from(budgetPhotoBucket).remove([old.storage_path]);
+  }else if(old){
+   const {error:editError}=await db.from('budget_photos').update({caption,updated_by:session.user.id,updated_at:new Date().toISOString()}).eq('budget_id',budgetId).eq('slot',slot);
+   if(editError)throw editError;
+  }
+ }
+}
+function budgetPhotoToDataUrl(blob){
+ return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(new Error('Falha ao ler fotografia.'));r.readAsDataURL(blob);});
+}
+async function budgetFollowPhotos(rows){
+ const ids=rows.map(r=>r.id),result=new Map();
+ if(!ids.length)return result;
+ const {data,error}=await db.from('budget_photos').select('budget_id,slot,storage_path,caption').in('budget_id',ids).order('slot');
+ if(error)throw error;
+ for(const p of data||[]){if(!result.has(p.budget_id))result.set(p.budget_id,[]);result.get(p.budget_id).push(p);}
+ const missing=rows.filter(r=>(result.get(r.id)||[]).length<2);
+ if(missing.length)throw new Error('Cadastre ao menos duas fotografias em Editar para: '+missing.map(r=>'orçamento '+r.quote_number).join(', ')+'.');
+ for(const [id,photos] of result){
+  for(const p of photos.slice(0,4)){
+   const {data:blob,error:downloadError}=await db.storage.from(budgetPhotoBucket).download(p.storage_path);
+   if(downloadError||!blob)throw new Error('Não foi possível carregar uma foto do orçamento. Confira seu acesso.');
+   p.dataUrl=await budgetPhotoToDataUrl(blob);
+  }
+ }
+ return result;
+}
+
 function openBudgetDialog(row){
  if(!hasAccess("orcamentos",row?"edit":"insert",row?.unit_id??null))return;
  editingBudget=row||null;
@@ -17164,6 +17287,7 @@ function openBudgetDialog(row){
 
 
  $("budgetDialog").showModal();
+ budgetEvidenceLoad(row?.id||null);
 }
 
 
@@ -17174,6 +17298,7 @@ $("budgetForm").addEventListener("submit",async e=>{
  const btn=$("saveBudgetButton");
  if(btn.disabled)return;
  const notice=$("budgetFormMessage");
+ if(budgetEvidenceLoading){message(notice,'As fotos ainda estão carregando. Tente salvar novamente após o carregamento.','err');return;}
  const quoteNumber=$("budgetQuoteNumber").value.trim();
  const selectedUnit=$("budgetUnitField").value;
  if(!quoteNumber||!selectedUnit)return;
@@ -17215,12 +17340,14 @@ $("budgetForm").addEventListener("submit",async e=>{
    if(error)throw error;
    x.input.value="";
   }
+  btn.textContent='Salvando fotografias…';
+  await budgetEvidenceSave(data.id);
   $("budgetDialog").close();
   message($("appMessage"),pending.length?"Orçamento e PDFs salvos.":wasNew?"Orçamento cadastrado.":"Orçamento atualizado.","ok");
  }catch(error){
   console.error(error);
   const duplicate=String(error.message||"").toLowerCase().includes("duplicate");
-  message(notice,saved?"O cadastro foi salvo, mas há PDF pendente de envio. Os arquivos anteriores foram preservados. Clique em Salvar para tentar novamente ou use Visualizar / inserir PDFs.":duplicate?"Já existe um orçamento com este número.":error.message||"Não foi possível salvar o orçamento.","err");
+  message(notice,saved?"O orçamento foi salvo, mas ainda há anexos ou fotografias pendentes. Mantenha esta janela aberta e clique em Salvar para tentar novamente.":duplicate?"Já existe um orçamento com este número.":error.message||"Não foi possível salvar o orçamento.","err");
  }finally{
   btn.disabled=false;$("cancelBudgetDialog").disabled=false;
   btn.textContent=editingBudget?"Salvar alterações":"Salvar orçamento";
@@ -17608,21 +17735,32 @@ function budgetFollowPdf(group,date){
    ['PEDIDO DE COMPRA',r.purchase_order||'Não informado']
   ];
   blocks.forEach(([label,value],j)=>{
-   const x=14+(j%2)*94,y=63+Math.floor(j/2)*30;
-   doc.setFillColor(240,246,249);doc.roundedRect(x,y,88,25,2,2,'F');
-   draw(label,x+4,y+8,80,7.5,true,[100,119,131]);
-   const lines=text(value,x+4,y+16,80,9.5,true,[29,54,71]);
-   doc.text(lines.slice(0,2),x+4,y+16,{lineHeightFactor:1.15});
+   const x=14+(j%2)*94,y=61+Math.floor(j/2)*20;
+   doc.setFillColor(240,246,249);doc.roundedRect(x,y,88,18,2,2,'F');
+   draw(label,x+4,y+6,80,7,true,[100,119,131]);
+   const lines=text(value,x+4,y+13,80,8.8,true,[29,54,71]);
+   doc.text(lines.slice(0,1),x+4,y+13,{lineHeightFactor:1.15});
   });
-  draw('VALOR ORÇADO',14,194,180,9,true,[100,119,131]);
-  draw(moneyBr(r.amount||0),14,208,180,17,true,[22,102,145]);
-  draw('ESCOPO DO ORÇAMENTO',14,223,180,10,true);
+  draw('VALOR ORÇADO',14,146,180,9,true,[100,119,131]);
+  draw(moneyBr(r.amount||0),14,158,180,14,true,[22,102,145]);
+  draw('ESCOPO DO ORÇAMENTO',14,170,180,9.5,true);
   const description=String(r.scope||'Não informado');
-  // O texto será quebrado automaticamente na área disponível, sem ultrapassar o rodapé.
-  let font=10,lines;
-  do{doc.setFont('FollowSans','normal');doc.setFontSize(font);lines=doc.splitTextToSize(description,180);if(lines.length*font*.45<=46)break;font-=.25;}while(font>=7);
-  if(font<7){font=7;lines=lines.slice(0,13);lines[lines.length-1]+=' …';}
-  doc.setTextColor(29,54,71);doc.setFontSize(font);doc.text(lines,14,234,{lineHeightFactor:1.2});
+  let font=8.5,lines;
+  do{doc.setFont('FollowSans','normal');doc.setFontSize(font);lines=doc.splitTextToSize(description,180);if(lines.length*font*.44<=23)break;font-=.25;}while(font>=7);
+  if(font<7){font=7;lines=lines.slice(0,7);lines[lines.length-1]+=' …';}
+  doc.setTextColor(29,54,71);doc.setFontSize(font);doc.text(lines,14,179,{lineHeightFactor:1.12});
+  const photoRows=(group.photos?.get(r.id)||[]).slice(0,2);
+  doc.setFontSize(9);doc.setFont('FollowSans','bold');doc.setTextColor(29,54,71);
+  doc.text('EVIDÊNCIAS FOTOGRÁFICAS DO PROBLEMA',14,213);
+  photoRows.forEach((p,j)=>{
+   const x=14+j*94, y=217, w=88, h=53;
+   doc.setFillColor(241,246,250);doc.roundedRect(x,y,w,h,1,1,'F');
+   const props=doc.getImageProperties(p.dataUrl);
+   const ratio=Math.min((w-2)/props.width,(h-2)/props.height);
+   const iw=props.width*ratio,ih=props.height*ratio;
+   doc.addImage(p.dataUrl,'JPEG',x+(w-iw)/2,y+(h-ih)/2,iw,ih);
+   doc.setFont('FollowSans','normal');doc.setFontSize(7.5);doc.setTextColor(29,54,71);doc.text(doc.splitTextToSize((p.caption||'Foto '+p.slot).slice(0,90),w).slice(0,1),x,277);
+  });
   footer(i+2,all.length+1);
  });
  return doc;
@@ -17633,7 +17771,7 @@ function budgetFollowSnapshot(group){
   unit_name:budgetUnitName(r),client:r.client_name||null,cost_center:r.cost_center||null,
   issued_on:r.issued_on||null,sent_on:r.sent_on||null,approved_on:r.approved_on||null,
   executed:!!r.executed,approved:budgetIsApproved(r),purchase_order:r.purchase_order||null,
-  scope:r.scope||null,amount:Number(r.amount||0)
+  scope:r.scope||null,amount:Number(r.amount||0),photo_count:2
  }));
 }
 async function budgetFollowGenerate(key){
@@ -17648,6 +17786,7 @@ async function budgetFollowGenerate(key){
    const fresh=await budgetFollowFresh(),group=budgetFollowGroups(fresh).find(g=>g.key===key);
    if(!group||!group.rows.length)throw new Error('Não há orçamento selecionado nesta unidade.');
    if(group.rows.length>200)throw new Error('Limite de 200 orçamentos por PDF.');
+   group.photos=await budgetFollowPhotos(group.rows);
    const doc=budgetFollowPdf(group,date),blob=doc.output('blob');
    if(blob.size>52428800)throw new Error('PDF maior que 50 MB.');
    const id=crypto.randomUUID(),filename='Follow_Orcamentos_'+group.name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'_').slice(0,100)+'_'+date+'.pdf';
