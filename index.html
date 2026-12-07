@@ -556,6 +556,9 @@ hr{border:0;border-top:1px solid var(--border);margin:18px 0}
 }
 .unit-card-icon svg{width:18px;height:18px}
 .unit-admin-card h3{margin:0;font-size:16px;line-height:1.25}
+.unit-cost-center{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#f0f6fb;border:1px solid #d8e6ef;border-radius:9px;padding:8px 10px;margin:10px 0 4px;font-size:12px}
+.unit-cost-center span{color:#516b80;font-weight:700}
+.unit-cost-center strong{color:#123b5c;font-size:14px;text-align:right;overflow-wrap:anywhere}
 .unit-status{
   padding:3px 8px;border-radius:999px;
   background:#edf8ef;color:#246744;
@@ -3062,7 +3065,9 @@ main{max-width:1580px;padding:18px 20px 60px}
 
 
 
-<label for="unitExpectedHeadcountField">Efetivo esperado</label>
+<label for="unitCostCenterField">Centro de custo</label>
+ <input id="unitCostCenterField" type="text" maxlength="40" placeholder="Ex.: 00123456" autocomplete="off">
+ <label for="unitExpectedHeadcountField">Efetivo esperado</label>
 <input id="unitExpectedHeadcountField" type="number" min="0" max="2147483647" step="1" placeholder="Deixe em branco se ainda não houver meta">
 
 
@@ -5884,7 +5889,7 @@ function configureActionButtons(){
 async function loadUnits(){
  const {data,error}=await db
   .from("units")
-  .select("id,name,address,active,created_at,expected_headcount")
+  .select("id,name,address,active,created_at,expected_headcount,cost_center")
   .eq("active",true)
   .order("name");
 
@@ -6195,7 +6200,7 @@ async function loadUnitsAdmin(){
 
  const {data:unitRows,error}=await db
   .from("units")
-  .select("id,name,address,active,created_at,expected_headcount")
+  .select("id,name,address,active,created_at,expected_headcount,cost_center")
   .eq("active",true)
   .order("name");
 
@@ -6396,7 +6401,7 @@ async function loadUnitsAdmin(){
 
 
   card.className=`unit-admin-card ${typeClass}`;
-  card.dataset.searchName=normalized;
+  card.dataset.searchName=normalized+" "+normalizeUnitSearch(u.cost_center||"");
 
 
 
@@ -6455,6 +6460,7 @@ async function loadUnitsAdmin(){
     <h3>${escapeHtml(name)}</h3>
     <span class="unit-status">Ativa</span>
    </header>
+   <div class="unit-cost-center"><span>Centro de custo</span><strong>${escapeHtml(u.cost_center||"Não cadastrado")}</strong></div>
    <div class="unit-card-summary">
     <div>
      <span class="unit-card-label">Líder</span>
@@ -6551,6 +6557,7 @@ function openUnitEdit(unit){
  $("unitIdField").value=unit.id;
  $("unitNameField").value=unit.name;
  $("unitAddressField").value=unit.address||"";
+  $("unitCostCenterField").value=unit.cost_center||"";
  $("unitExpectedHeadcountField").value=unit.expected_headcount??"";
  $("unitDialogTitle").textContent="Editar unidade";
  $("unitDialog").showModal();
@@ -6581,7 +6588,8 @@ $("unitForm").addEventListener("submit",async e=>{
  if(!name)return;
 
 
- const unitData={name,address,expected_headcount};
+ const cost_center=textOrNull($("unitCostCenterField").value);
+ const unitData={name,address,expected_headcount,cost_center};
 
 
 
