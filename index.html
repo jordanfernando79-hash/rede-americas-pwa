@@ -2793,6 +2793,32 @@ main{max-width:1580px;padding:18px 20px 60px}
 
 
 
+
+<!-- EQUIPAMENTOS DE USO COLETIVO -->
+<dialog id="collectiveDialog" aria-labelledby="collectiveTitle">
+ <div class="dialog-body">
+  <div class="collective-head"><div><h2 id="collectiveTitle">Equipamentos de Uso Coletivo</h2><div id="collectiveUnitLabel" class="muted"></div></div><button type="button" class="ghost" id="collectiveClose" style="width:auto">Fechar</button></div>
+  <p id="collectiveStatus" role="status" class="muted"></p>
+  <div class="collective-head"><strong id="collectiveTotals">Itens cadastrados: 0</strong><button type="button" id="collectiveNew" class="primary" style="width:auto">+ Novo equipamento</button></div>
+  <div id="collectiveList" class="collective-list"></div>
+  <section id="collectiveEditor" class="card hidden" style="margin-top:16px">
+   <h3 id="collectiveEditTitle" style="margin-top:0">Novo equipamento</h3>
+   <form id="collectiveForm">
+    <div class="collective-fields">
+      <label style="grid-column:1/-1">Descrição do equipamento *<input id="collectiveDescription" maxlength="250" required placeholder="Ex.: Bomba de vácuo 12 CFM"></label>
+      <label>Quantidade *<input id="collectiveQuantity" type="number" min="1" max="99999" value="1" required></label>
+      <label>Centro de custo *<input id="collectiveCostCenter" maxlength="50" required></label>
+      <label style="grid-column:1/-1">Responsável *<input id="collectiveResponsible" maxlength="160" required placeholder="Nome do responsável pela guarda"></label>
+      <label>Foto do equipamento<input id="collectivePhoto" type="file" accept="image/jpeg,image/png,image/webp"><span class="collective-note" id="collectivePhotoNote">JPG, PNG ou WEBP. Até 10 MB.</span></label>
+      <label>Documento de cautela<input id="collectiveCaution" type="file" accept="application/pdf,image/jpeg,image/png,image/webp"><span class="collective-note" id="collectiveCautionNote">PDF ou imagem. Até 10 MB.</span></label>
+    </div>
+    <p class="collective-note">Ao editar, deixe o campo de arquivo vazio para preservar o anexo atual.</p>
+    <div class="dialog-actions"><button type="button" class="ghost" id="collectiveCancel">Cancelar</button><button type="submit" class="primary" id="collectiveSave">Salvar equipamento</button></div>
+   </form>
+  </section>
+ </div>
+</dialog>
+
 <!-- MODAL USUÁRIO E ACESSOS -->
 <dialog id="scheduleDateCommentDialog" aria-labelledby="scheduleDateCommentTitle">
   <div class="dialog-body">
@@ -6224,7 +6250,7 @@ $("unitsTypeFilter").addEventListener("change",applyUnitsAdminFilters);
 
 
 function canViewUnits(){
- return profile?.role==="admin"||(["team","planning"].includes(profile?.role)&&overviewOperationalUnits().length>0);
+ return profile?.role==="admin"||(["team","planning","client"].includes(profile?.role)&&accessGrants.some(g=>g.can_view&&g.unit_id));
 }
 
 
@@ -6289,7 +6315,7 @@ async function loadUnitsAdmin(){
 
 
 
- const data=isAdmin?(unitRows||[]):(unitRows||[]).filter(isOperationalUnit);
+ const data=isAdmin?(unitRows||[]):(unitRows||[]).filter(u=>profile?.role==="client"?accessGrants.some(g=>g.can_view&&g.unit_id===u.id):isOperationalUnit(u));
  if(!data.length){
   list.innerHTML='<div class="empty">Nenhuma unidade cadastrada.</div>';
   return;
@@ -6542,9 +6568,10 @@ async function loadUnitsAdmin(){
       <div class="unit-function-title">Composição do efetivo</div>
       ${compositionHtml}
      </div>
-     <div>
-      <span class="unit-card-label">Equipamentos</span>
-      Inventário ainda não ativo
+     <div class="unit-collective-card">
+      <div class="unit-function-title">Equipamentos de Uso Coletivo</div>
+      <p class="muted" style="font-size:13px;margin:5px 0 9px">Ferramentas e equipamentos compartilhados, cautelas e responsáveis.</p>
+      <button type="button" class="secondary unit-collective-open" style="width:auto">Ver equipamentos coletivos</button>
      </div>
      <div class="unit-technical-card">
       <div class="unit-function-title">Documentos técnicos</div>
@@ -6560,6 +6587,7 @@ async function loadUnitsAdmin(){
 
 
   const plants=card.querySelector('.unit-tech-plants'),manuals=card.querySelector('.unit-tech-manuals');
+  card.querySelector('.unit-collective-open').onclick=()=>collectiveOpen(u);
   if(plants)plants.onclick=()=>openUnitTechnical(u,'Plantas');
   if(manuals)manuals.onclick=()=>openUnitTechnical(u,'Manuais técnicos');
   if(isAdmin){
@@ -18269,6 +18297,175 @@ document.querySelectorAll('[data-unit-tech-category]').forEach(b=>b.onclick=()=>
 db.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){unitTechnicalEpoch++;unitTechnicalUnit=null;unitTechnicalRows=[];unitTechnicalReset();$('unitTechnicalDialog').close();}});
 /* UNIT_TECHNICAL_DOCUMENTS_END */
 
+
+
+/* COLETIVOS_START */
+let collectiveUnit=null;
+let collectiveRows=[];
+let collectiveEditing=null;
+let collectiveBusy=false;
+let collectiveEpoch=0;
+const collectiveBucket='collective-equipment';
+function collectiveCanEdit(){return ['admin','team'].includes(profile?.role)&&collectiveUnit&& (profile.role==='admin'||accessGrants.some(g=>g.unit_id===collectiveUnit.id&&g.can_view));}
+function collectiveCanView(unit){return profile?.role==='admin'||accessGrants.some(g=>g.unit_id===unit.id&&g.can_view);}
+function collectiveStatus(text,error=false){const el=$('collectiveStatus');el.textContent=text||'';el.style.color=error?'#a63333':'#536c7e';}
+function collectiveResetForm(){
+ collectiveEditing=null;
+ $('collectiveForm').reset();
+ $('collectiveQuantity').value='1';
+ $('collectiveCostCenter').value=collectiveUnit?.cost_center||'';
+ $('collectiveEditTitle').textContent='Novo equipamento';
+ $('collectivePhotoNote').textContent='JPG, PNG ou WEBP. Até 10 MB.';
+ $('collectiveCautionNote').textContent='PDF ou imagem. Até 10 MB.';
+ $('collectiveEditor').classList.add('hidden');
+}
+function collectiveEditor(row=null){
+ if(!collectiveCanEdit()||collectiveBusy)return;
+ collectiveResetForm();
+ collectiveEditing=row;
+ $('collectiveEditor').classList.remove('hidden');
+ $('collectiveEditTitle').textContent=row?'Editar equipamento':'Novo equipamento';
+ if(row){
+  $('collectiveDescription').value=row.description||'';
+  $('collectiveQuantity').value=row.quantity;
+  $('collectiveCostCenter').value=row.cost_center||collectiveUnit?.cost_center||'';
+  $('collectiveResponsible').value=row.responsible||'';
+  $('collectivePhotoNote').textContent=row.photo_path?'Foto cadastrada. Selecione outra apenas para substituir.':'JPG, PNG ou WEBP. Até 10 MB.';
+  $('collectiveCautionNote').textContent=row.caution_path?'Cautela cadastrada. Selecione outra apenas para substituir.':'PDF ou imagem. Até 10 MB.';
+ }
+ $('collectiveDescription').focus();
+}
+async function collectiveSignedUrl(path){
+ if(!path)return null;
+ const {data,error}=await db.storage.from(collectiveBucket).createSignedUrl(path,180);
+ if(error)throw error;
+ return data?.signedUrl||null;
+}
+async function collectiveOpen(unit){
+ if(!collectiveCanView(unit))return;
+ collectiveUnit=unit;collectiveRows=[];const epoch=++collectiveEpoch;
+ collectiveResetForm();
+ $('collectiveTitle').textContent='Equipamentos de Uso Coletivo';
+ $('collectiveUnitLabel').textContent=unit.name+' • Centro de custo: '+(unit.cost_center||'não cadastrado');
+ $('collectiveNew').classList.toggle('hidden',!collectiveCanEdit());
+ $('collectiveList').innerHTML='<div class="empty">Carregando equipamentos...</div>';
+ collectiveStatus('');
+ $('collectiveDialog').showModal();
+ await collectiveLoad(epoch);
+}
+async function collectiveLoad(epoch=collectiveEpoch){
+ if(!collectiveUnit)return;
+ const unit=collectiveUnit;
+ const {data,error}=await db.from('collective_equipment').select('*').eq('unit_id',unit.id).order('description');
+ if(epoch!==collectiveEpoch)return;
+ if(error){console.error(error);collectiveStatus('Não foi possível consultar os equipamentos.',true);return;}
+ collectiveRows=data||[];
+ await collectiveRender(epoch);
+}
+async function collectiveRender(epoch=collectiveEpoch){
+ const list=$('collectiveList');list.replaceChildren();
+ $('collectiveTotals').textContent=collectiveRows.length+' tipos cadastrados • '+collectiveRows.reduce((n,r)=>n+(Number(r.quantity)||0),0)+' equipamentos';
+ if(!collectiveRows.length){list.innerHTML='<div class="empty">Nenhum equipamento coletivo cadastrado nesta unidade.</div>';return;}
+ for(const row of collectiveRows){
+  if(epoch!==collectiveEpoch)return;
+  const item=document.createElement('article');item.className='collective-item';
+  const photo=document.createElement('div');photo.className='collective-thumb collective-thumb-empty';photo.textContent='Sem fotografia';
+  if(row.photo_path){
+   try{
+    const url=await collectiveSignedUrl(row.photo_path);
+    if(epoch!==collectiveEpoch)return;
+    const img=document.createElement('img');img.className='collective-thumb';img.alt='Foto de '+row.description;img.src=url;
+    const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.title='Ampliar fotografia';a.append(img);
+    item.append(a);
+   }catch(err){console.warn('Fotografia indisponível',err);item.append(photo);}
+  }else item.append(photo);
+  if(!item.firstChild)item.append(photo);
+  const detail=document.createElement('div');
+  const title=document.createElement('strong');title.textContent=row.description;
+  const meta=document.createElement('div');meta.className='collective-meta';
+  for(const [label,value] of [['Quantidade',row.quantity],['Centro de custo',row.cost_center||'—'],['Responsável',row.responsible||'—']]){
+   const span=document.createElement('span');const bold=document.createElement('b');bold.textContent=label+': ';span.append(bold,document.createTextNode(String(value)));meta.append(span);
+  }
+  const actions=document.createElement('div');actions.className='actions';
+  if(row.caution_path){
+   const btn=document.createElement('button');btn.type='button';btn.className='secondary';btn.textContent='Ver cautela';
+   btn.onclick=async()=>{try{const url=await collectiveSignedUrl(row.caution_path);window.open(url,'_blank','noopener,noreferrer');}catch(err){collectiveStatus('Não foi possível abrir o documento de cautela.',true);}};
+   actions.append(btn);
+  }
+  if(collectiveCanEdit()){
+   const edit=document.createElement('button');edit.type='button';edit.className='ghost';edit.textContent='Editar';edit.onclick=()=>collectiveEditor(row);actions.append(edit);
+  }
+  if(profile?.role==='admin'){
+   const del=document.createElement('button');del.type='button';del.className='danger';del.textContent='Excluir';del.onclick=()=>collectiveDelete(row);actions.append(del);
+  }
+  detail.append(title,meta,actions);item.append(detail);list.append(item);
+ }
+}
+function collectiveValidateFile(file,photo){
+ if(!file)return;
+ if(file.size>10*1024*1024)throw Error('O arquivo '+file.name+' excede 10 MB.');
+ const allowed=photo?['image/jpeg','image/png','image/webp']:['application/pdf','image/jpeg','image/png','image/webp'];
+ if(!allowed.includes(file.type))throw Error('Formato não permitido: '+file.name+'.');
+}
+async function collectiveUploadFile(id,file,kind){
+ const ext= file.type==='application/pdf'?'pdf':file.type==='image/png'?'png':file.type==='image/webp'?'webp':'jpg';
+ const path=id+'/'+(kind==='photo'?'photo_':'cautela_')+crypto.randomUUID()+'.'+ext;
+ const {error}=await db.storage.from(collectiveBucket).upload(path,file,{contentType:file.type,upsert:false,cacheControl:'3600'});
+ if(error)throw error;
+ return path;
+}
+async function collectiveSave(event){
+ event.preventDefault();if(collectiveBusy||!collectiveCanEdit())return;
+ const unit=collectiveUnit, old=collectiveEditing;
+ const quantity=Number($('collectiveQuantity').value),photo=$('collectivePhoto').files?.[0],caution=$('collectiveCaution').files?.[0];
+ try{
+  if(!Number.isInteger(quantity)||quantity<1||quantity>99999)throw Error('Quantidade inválida.');
+  collectiveValidateFile(photo,true);collectiveValidateFile(caution,false);
+  const record={unit_id:unit.id,description:$('collectiveDescription').value.trim(),quantity,cost_center:$('collectiveCostCenter').value.trim(),responsible:$('collectiveResponsible').value.trim(),updated_by:session?.user?.id};
+  if(!record.description||!record.responsible||!record.cost_center)throw Error('Preencha os campos obrigatórios.');
+  collectiveBusy=true;$('collectiveSave').disabled=true;
+  collectiveStatus('Salvando cadastro e anexos...');
+  let id=old?.id;
+  if(old){const {error}=await db.from('collective_equipment').update(record).eq('id',old.id);if(error)throw error;}
+  else{const {data,error}=await db.from('collective_equipment').insert(record).select('id').single();if(error)throw error;id=data.id;}
+  const update={},uploaded=[];
+  try{
+   if(photo){update.photo_path=await collectiveUploadFile(id,photo,'photo');uploaded.push(update.photo_path);}
+   if(caution){update.caution_path=await collectiveUploadFile(id,caution,'caution');uploaded.push(update.caution_path);}
+   if(Object.keys(update).length){
+    const {error}=await db.from('collective_equipment').update(update).eq('id',id);
+    if(error)throw error;
+   }
+  }catch(error){
+   if(uploaded.length)await db.storage.from(collectiveBucket).remove(uploaded).catch(()=>{});
+   throw Error('O cadastro foi salvo, mas ocorreu uma falha ao anexar os arquivos. '+(error.message||''));
+  }
+  collectiveStatus('Equipamento salvo com sucesso.');
+  collectiveResetForm();
+  await collectiveLoad();
+  if(old){const previous=[photo&&old.photo_path,caution&&old.caution_path].filter(Boolean);if(previous.length)void db.storage.from(collectiveBucket).remove(previous);}
+ }catch(error){console.error(error);collectiveStatus(error.message||'Não foi possível salvar o equipamento.',true);}
+ finally{collectiveBusy=false;$('collectiveSave').disabled=false;}
+}
+async function collectiveDelete(row){
+ if(profile?.role!=='admin'||collectiveBusy||!confirm('Excluir permanentemente o equipamento "'+row.description+'"?'))return;
+ collectiveBusy=true;
+ try{
+  const {error}=await db.from('collective_equipment').delete().eq('id',row.id);
+  if(error)throw error;
+  collectiveStatus('Equipamento excluído.');
+  await collectiveLoad();
+  // A remoção da linha elimina o acesso aos arquivos antigos. Limpeza física pode ser feita administrativamente depois.
+ }catch(error){console.error(error);collectiveStatus(error.message||'Não foi possível excluir.',true);}
+ finally{collectiveBusy=false;}
+}
+$('collectiveNew').onclick=()=>collectiveEditor();
+$('collectiveCancel').onclick=()=>collectiveResetForm();
+$('collectiveForm').addEventListener('submit',collectiveSave);
+$('collectiveClose').onclick=()=>{if(!collectiveBusy){collectiveEpoch++;$('collectiveDialog').close();collectiveUnit=null;}};
+$('collectiveDialog').addEventListener('cancel',event=>{if(collectiveBusy)event.preventDefault();else{collectiveEpoch++;collectiveUnit=null;}});
+db.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT') {collectiveEpoch++;collectiveUnit=null;collectiveRows=[];$('collectiveDialog').close();}});
+/* COLETIVOS_END */
 
 bootApp();
 </script>
