@@ -5866,8 +5866,9 @@ function overviewOperationalUnits(){
 
 function configureVisibleModules(){
  followUpdateButtons();
+ budgetFollowUpdateButtons();
  const admin=profile?.role==="admin";
- if(admin)void followLoadHistory();
+ if(followCanModule("rdi"))void followLoadHistory();
 
 
 
@@ -12216,7 +12217,7 @@ function renderRecords(){
 
 
 
-  if(followAdmin()){el.prepend(followCheckbox("rdi",r));el.querySelector(".actions").appendChild(followHistoryBadge("rdi",r));}
+  if(followCanUnit("rdi",r.unit_id)){el.prepend(followCheckbox("rdi",r));el.querySelector(".actions").appendChild(followHistoryBadge("rdi",r));}
   el.querySelector(".rdiAttachmentsBtn").onclick=()=>openRdiAttachments(r);
   if(canEdit)el.querySelector(".editBtn").onclick=()=>openEdit(r);
   if(canDelete)el.querySelector(".deleteBtn").onclick=()=>deleteRecord(r);
@@ -17113,7 +17114,7 @@ function renderBudgets(){
    <td><span class="badge ${approvedFlag?"budget-status-approved":"budget-status-pending"}">${approvedFlag?"Aprovado":"Não aprovado"}</span></td>
    <td>${canEdit?'<button class="secondary budgetEditBtn" style="width:auto">Editar</button>':""} <button type="button" class="secondary budgetAttachmentsBtn" style="width:auto">PDFs</button></td>
   `;
-  if(followAdmin())tr.querySelector(".budget-follow-select-col").appendChild(budgetFollowCheckbox(r));
+  if(followCanUnit("orcamentos",r.unit_id))tr.querySelector(".budget-follow-select-col").appendChild(budgetFollowCheckbox(r));
   const edit=tr.querySelector(".budgetEditBtn");
   if(edit)edit.onclick=()=>openBudgetDialog(r);
   tr.querySelector(".budgetAttachmentsBtn").onclick=()=>openBudgetAttachments(r);
@@ -17141,7 +17142,7 @@ function renderBudgets(){
    <p><strong>Escopo:</strong> ${escapeHtml(r.scope||"—")}</p>
    <div class="actions">${canEdit?'<button class="secondary budgetEditBtnMobile">Editar</button>':""}<button type="button" class="secondary budgetAttachmentsBtn">PDFs</button></div>
   `;
-  if(followAdmin())card.insertBefore(budgetFollowCheckbox(r),card.firstChild);
+  if(followCanUnit("orcamentos",r.unit_id))card.insertBefore(budgetFollowCheckbox(r),card.firstChild);
   const editMobile=card.querySelector(".budgetEditBtnMobile");
   if(editMobile)editMobile.onclick=()=>openBudgetDialog(r);
   card.querySelector(".budgetAttachmentsBtn").onclick=()=>openBudgetAttachments(r);
@@ -17637,7 +17638,7 @@ const budgetFollowSelected=new Map();
 const budgetFollowPending=new Map();
 let budgetFollowBusy=false,budgetFollowHistory=[],budgetFollowEpoch=0,budgetFollowSendId=null;
 function budgetFollowUpdateButtons(){
- const allowed=followAdmin();
+ const allowed=followCanModule("orcamentos");
  $('budgetFollowOpenButton').classList.toggle('hidden',!allowed);
  $('budgetFollowHistoryButton').classList.toggle('hidden',!allowed);
  $('budgetFollowOpenButton').textContent='Gerar Follow ('+budgetFollowSelected.size+')';
@@ -17648,7 +17649,7 @@ function budgetFollowCheckbox(row){
  const input=document.createElement('input');input.type='checkbox';input.dataset.budgetFollowId=row.id;
  input.checked=budgetFollowSelected.has(row.id);
  input.onchange=()=>{
-  if(!followAdmin()){input.checked=false;return;}
+  if(!followCanUnit("orcamentos",row.unit_id)){input.checked=false;return;}
   if(input.checked)budgetFollowSelected.set(row.id,row);else budgetFollowSelected.delete(row.id);
   budgetFollowUpdateButtons();
  };
@@ -17678,18 +17679,19 @@ async function budgetFollowFresh(){
   items.push(...(data||[]));
  }
  if(items.length!==ids.length)throw new Error('Um orçamento foi excluído ou arquivado. Recarregue e faça a seleção novamente.');
+ if(items.some(r=>!followCanUnit('orcamentos',r.unit_id)))throw new Error('Sem acesso ao Follow de um dos orçamentos selecionados.');
  items.forEach(r=>budgetFollowSelected.set(r.id,r));
  return items;
 }
 async function budgetFollowOpen(){
- if(!followAdmin())return;
+ if(!followCanModule("orcamentos"))return;
  if(!budgetFollowSelected.size){message($('appMessage'),'Marque os orçamentos que deverão entrar no follow.','err');return;}
  $('budgetFollowDate').value=followToday();
  $('budgetFollowDate').max=followToday();
  $('budgetFollowDialog').showModal();
  $('budgetFollowReview').textContent='Conferindo orçamentos selecionados...';
  $('budgetFollowMessage').textContent='';
- try{await budgetFollowFresh();if(!followAdmin())throw new Error('Acesso restrito.');budgetFollowReview();}
+ try{await budgetFollowFresh();if(!followCanModule("orcamentos"))throw new Error('Acesso restrito.');budgetFollowReview();}
  catch(error){$('budgetFollowReview').textContent='';message($('budgetFollowMessage'),error.message,'err');}
 }
 function budgetFollowReview(){
@@ -17795,7 +17797,7 @@ function budgetFollowSnapshot(group){
  }));
 }
 async function budgetFollowGenerate(key){
- if(!followAdmin()||budgetFollowBusy)return;
+ if(!followCanModule("orcamentos")||budgetFollowBusy)return;
  const date=$('budgetFollowDate').value;
  if(!date||!$('budgetFollowDate').checkValidity()||date>followToday()){message($('budgetFollowMessage'),'Informe uma data válida, sem data futura.','err');return;}
  budgetFollowBusy=true;const btns=$('budgetFollowDialog').querySelectorAll('button,input');btns.forEach(e=>e.disabled=true);
@@ -17821,7 +17823,7 @@ async function budgetFollowGenerate(key){
  finally{budgetFollowBusy=false;btns.forEach(e=>e.disabled=false);budgetFollowReview();}
 }
 async function budgetFollowLoadHistory(){
- if(!followAdmin())return;
+ if(!followCanModule("orcamentos"))return;
  const reports=[];
  for(let offset=0;;offset+=500){
   const {data,error}=await db.from('follow_reports').select('id,unit_id,unit_name,document_date,generated_at,file_name,storage_path,item_count,budget_ids,sent_on').order('generated_at',{ascending:false}).range(offset,offset+499);
@@ -17830,11 +17832,11 @@ async function budgetFollowLoadHistory(){
  budgetFollowHistory=reports.filter(r=>Array.isArray(r.budget_ids)&&r.budget_ids.length>0);
 }
 async function budgetFollowOpenHistory(){
- if(!followAdmin())return;
+ if(!followCanModule("orcamentos"))return;
  $('budgetFollowHistoryDialog').showModal();$('budgetFollowHistoryList').textContent='Carregando histórico…';
  const select=$('budgetFollowHistoryUnit');select.replaceChildren();
  const option=document.createElement('option');option.value='';option.textContent='Todas as unidades';select.append(option);
- allUnits.forEach(u=>{const o=document.createElement('option');o.value=u.id;o.textContent=u.name;select.append(o);});
+ allUnits.filter(u=>followCanUnit('orcamentos',u.id)).forEach(u=>{const o=document.createElement('option');o.value=u.id;o.textContent=u.name;select.append(o);});
  try{await budgetFollowLoadHistory();budgetFollowRenderHistory();}catch(e){message($('budgetFollowHistoryMessage'),'Não foi possível consultar histórico: '+e.message,'err');$('budgetFollowHistoryList').textContent='';}
 }
 function budgetFollowRenderHistory(){
@@ -17848,7 +17850,7 @@ function budgetFollowRenderHistory(){
   const description=document.createElement('p');description.textContent='Follow de '+formatDate(r.document_date)+' • '+r.item_count+' orçamento(s) • '+(r.sent_on?'Enviado em '+formatDate(r.sent_on):'Envio não confirmado');card.appendChild(description);
   const actions=document.createElement('div');actions.className='actions';
   const download=document.createElement('button');download.className='secondary';download.type='button';download.textContent='Baixar PDF arquivado';
-  download.onclick=async()=>{download.disabled=true;try{const {data,error}=await db.storage.from('follow-private').download(r.storage_path);if(error||!data)throw error||new Error('PDF indisponível');if(followAdmin())followDownloadBlob(data,r.file_name);}catch(e){message($('budgetFollowHistoryMessage'),'Falha ao baixar: '+e.message,'err');}finally{download.disabled=false;}};
+  download.onclick=async()=>{download.disabled=true;try{const {data,error}=await db.storage.from('follow-private').download(r.storage_path);if(error||!data)throw error||new Error('PDF indisponível');if(followCanModule("orcamentos"))followDownloadBlob(data,r.file_name);}catch(e){message($('budgetFollowHistoryMessage'),'Falha ao baixar: '+e.message,'err');}finally{download.disabled=false;}};
   actions.appendChild(download);
   if(!r.sent_on){const confirm=document.createElement('button');confirm.type='button';confirm.className='secondary';confirm.textContent='Confirmar envio ao cliente';confirm.onclick=()=>{budgetFollowSendId=r.id;$('budgetFollowConfirmUnit').textContent=r.unit_name+' • '+formatDate(r.document_date);$('budgetFollowConfirmDate').value=followToday();$('budgetFollowConfirmDate').max=followToday();$('budgetFollowConfirmDialog').showModal();};actions.appendChild(confirm);}
   card.appendChild(actions);container.appendChild(card);
@@ -17862,7 +17864,7 @@ $('budgetFollowHistoryClose').onclick=()=>$('budgetFollowHistoryDialog').close()
 $('budgetFollowHistoryUnit').onchange=budgetFollowRenderHistory;
 $('budgetFollowConfirmCancel').onclick=()=>$('budgetFollowConfirmDialog').close();
 $('budgetFollowConfirmForm').onsubmit=async e=>{
- e.preventDefault();if(!followAdmin()||!budgetFollowSendId)return;
+ e.preventDefault();if(!followCanModule("orcamentos")||!budgetFollowSendId)return;
  const date=$('budgetFollowConfirmDate').value;
  if(!date||date>followToday()||!$('budgetFollowConfirmDate').checkValidity()){message($('budgetFollowConfirmMessage'),'Informe a data real de envio, sem data futura.','err');return;}
  $('budgetFollowConfirmSubmit').disabled=true;
@@ -17876,7 +17878,7 @@ db.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){
  budgetFollowUpdateButtons();
 }});
 
-/* Follow executivo: seleção temporária, exclusiva do administrador. */
+/* Follow executivo: seleção temporária de administradores e equipes autorizadas. */
 const followSelection=new Map();
 let followRdis=[],followRows=[],followBusy=false;
 const followEdits=new Map(),followPending=new Map();
@@ -17886,21 +17888,23 @@ function followItemKey(item){return 'rdi:'+item.rdi.id;}
 function followItemStatus(item){return item.rdi?.status||'Não informado';}
 function followService(item){return item.rdi?.recommended_action||'Não informado';}
 function followApplyEdits(items){return items.map(item=>({...item,...followEdits.get(followItemKey(item))}));}
-function followAdmin(){return profile?.role==='admin'&&profile?.active!==false;}
+function followAdmin(){return profile?.active!==false&&(profile?.role==='admin'||(profile?.role==='team'&&accessGrants.some(g=>g.can_view&&g.unit_id&&['rdi','orcamentos'].includes(g.module))));}
+function followCanModule(module){return profile?.active!==false&&(profile?.role==='admin'||(profile?.role==='team'&&accessGrants.some(g=>g.can_view&&g.unit_id&&g.module===module)));}
+function followCanUnit(module,id){return !!id&&profile?.active!==false&&(profile?.role==='admin'||(profile?.role==='team'&&accessGrants.some(g=>g.can_view&&g.unit_id===id&&g.module===module)));}
 function followKey(kind,row){return kind+':'+row.id;}
 function followUnit(row){return allUnits.find(u=>u.id===row.unit_id)?.name||row.source_unit_name||'Unidade não informada';}
 function followGroup(row){return row.unit_id||('sem-cadastro:'+followUnit(row));}
 function followTitle(kind,row){return (row.source_id||'RDI')+' — '+(row.operational_deviation||'Demanda sem descrição');}
 function followUpdateButtons(){
- document.querySelectorAll('[data-follow-history]').forEach(b=>b.classList.toggle('hidden',!followAdmin()));
- document.querySelectorAll('[data-follow-open]').forEach(b=>{b.classList.toggle('hidden',!followAdmin());b.textContent='Follow executivo ('+followSelection.size+')';});
+ document.querySelectorAll('[data-follow-history]').forEach(b=>b.classList.toggle('hidden',!followCanModule("rdi")));
+ document.querySelectorAll('[data-follow-open]').forEach(b=>{b.classList.toggle('hidden',!followCanModule("rdi"));b.textContent='Follow executivo ('+followSelection.size+')';});
  document.querySelectorAll('[data-follow-key]').forEach(c=>{c.checked=followSelection.has(c.dataset.followKey);});
 }
 function followCheckbox(kind,row){
  if(kind!=='rdi')throw new Error('O follow utiliza somente demandas RDI.');
  const label=document.createElement('label');label.className='follow-select';
  const input=document.createElement('input');input.type='checkbox';input.dataset.followKey=followKey(kind,row);input.checked=followSelection.has(input.dataset.followKey);
- input.onchange=()=>{if(!followAdmin()){input.checked=false;return;}if(input.checked)followSelection.set(input.dataset.followKey,{kind,row});else followSelection.delete(input.dataset.followKey);followUpdateButtons();};
+ input.onchange=()=>{if(!followCanUnit("rdi",row.unit_id)){input.checked=false;return;}if(input.checked)followSelection.set(input.dataset.followKey,{kind,row});else followSelection.delete(input.dataset.followKey);followUpdateButtons();};
  label.append(input,document.createTextNode(' Incluir no follow'));return label;
 }
 async function followRead(table,build){
@@ -17917,6 +17921,7 @@ async function followRefresh(){
  const ids=selected.map(s=>s.row.id),fresh=[];
  for(let i=0;i<ids.length;i+=100){const part=ids.slice(i,i+100);fresh.push(...(await followRead('rdi_demands',q=>q.in('id',part))).map(row=>({kind:'rdi',row})));}
  if(fresh.length!==selected.length)throw new Error('Uma demanda selecionada foi removida ou arquivada. Feche a revisão, atualize a listagem e refaça a seleção.');
+ if(fresh.some(s=>!followCanUnit('rdi',s.row.unit_id)))throw new Error('Sem acesso ao Follow de uma das demandas selecionadas.');
  followRows=fresh;followRdis=fresh.map(s=>s.row);
  fresh.forEach(s=>followSelection.set(followKey('rdi',s.row),s));
 }
@@ -17950,11 +17955,11 @@ function followReview(){
  if(!followRows.length)body.textContent='Nenhum item selecionado. Selecione as demandas na aba RDI.';
 }
 async function followOpen(){
- if(!followAdmin())return;
+ if(!followCanModule("rdi"))return;
  if(!followSelection.size){message($('appMessage'),'Marque as demandas que devem compor o follow na aba RDI.','err');return;}
  $('followDialog').showModal();$('followReview').textContent='Conferindo os dados selecionados...';$('followMessage').textContent='';
  $('followDate').value=followToday();
- try{await followRefresh();if(!followAdmin())throw new Error('Acesso restrito ao administrador.');followReview();}catch(e){$('followReview').textContent='';$('followMessage').textContent=e.message;}
+ try{await followRefresh();if(!followCanModule("rdi"))throw new Error('Acesso restrito ao perfil autorizado para o Follow.');followReview();}catch(e){$('followReview').textContent='';$('followMessage').textContent=e.message;}
 }
 function followItems(group){
  return group.rows.filter(s=>s.kind==='rdi').map(s=>({rdi:s.row})).sort((a,b)=>Number(b.rdi.gut_score||0)-Number(a.rdi.gut_score||0));
@@ -18064,7 +18069,7 @@ async function followArchive(draft){
  if(!data?.id)throw new Error('O registro do PDF não foi confirmado. Retome o arquivamento.');return data;
 }
 async function followGenerate(key){
- if(!followAdmin()||followBusy)return;
+ if(!followCanModule("rdi")||followBusy)return;
  const date=$('followDate').value;
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!$('followDate').checkValidity()){message($('followMessage'),'Informe a data do follow.','err');return;}
  followBusy=true;const epoch=followSessionEpoch,dialog=$('followDialog');dialog.querySelectorAll('button,input,select,textarea').forEach(el=>el.disabled=true);
@@ -18073,21 +18078,21 @@ async function followGenerate(key){
  try{
   draft=followPending.get(key);
   if(!draft){
-   await followRefresh();if(!followAdmin()||epoch!==followSessionEpoch)throw new Error('Sessão encerrada.');
+   await followRefresh();if(!followCanModule("rdi")||epoch!==followSessionEpoch)throw new Error('Sessão encerrada.');
    const group=followGroups().find(g=>g.key===key);if(!group)throw new Error('Unidade sem itens selecionados.');
    const uid=group.rows[0].row.unit_id;if(!uid)throw new Error('Associe os itens a uma unidade no cadastro antes de gerar o follow.');
    const items=followApplyEdits(followItems(group));if(items.length>200)throw new Error('Selecione até 200 demandas por PDF.');
    const photos=await followPreparePhotos(items);
-   if(!followAdmin()||epoch!==followSessionEpoch)throw new Error('Sessão encerrada.');
+   if(!followCanModule("rdi")||epoch!==followSessionEpoch)throw new Error('Sessão encerrada.');
    const doc=followPdf(group,items,photos,date),blob=doc.output('blob');
    if(blob.size>52428800)throw new Error('O PDF excedeu 50 MB. Divida os itens em mais de um follow.');
    const id=crypto.randomUUID(),filename=followFileName(group.name,date);
    draft={name:group.name,filename,blob,path:uid+'/'+id+'.pdf',failures:[...photos.values()].flat().filter(p=>p.error).length,args:{p_id:id,p_unit_id:uid,p_document_date:date,p_file_name:filename,p_sha256:await followSha(blob),p_pdf_bytes:blob.size,p_pages:followSnapshot(items,photos)}};
    followPending.set(key,draft);
   }
-  if(!followAdmin()||epoch!==followSessionEpoch)throw new Error('Sessão encerrada.');
+  if(!followCanModule("rdi")||epoch!==followSessionEpoch)throw new Error('Sessão encerrada.');
   await followArchive(draft);saved=true;followPending.delete(key);
-  if(!followAdmin()||epoch!==followSessionEpoch)return;
+  if(!followCanModule("rdi")||epoch!==followSessionEpoch)return;
   followDownloadBlob(draft.blob,draft.filename);
   await followLoadHistory(true);
   message($('followMessage'),'PDF arquivado e download solicitado. Envio ao cliente ainda não confirmado.'+(draft.failures?' '+draft.failures+' foto(s) indisponível(is); os quadros ficaram em branco. Confira antes de enviar.':''),'ok');
@@ -18105,8 +18110,8 @@ function followUpdateBadges(){
  });
 }
 async function followLoadHistory(force=false){
- if(!followAdmin())return;
- if(followHistoryLoading){await followHistoryLoading;if(force&&followAdmin())return followLoadHistory(true);return;}
+ if(!followCanModule("rdi"))return;
+ if(followHistoryLoading){await followHistoryLoading;if(force&&followCanModule("rdi"))return followLoadHistory(true);return;}
  if(followHistoryReady&&!force)return;
  const epoch=followSessionEpoch;
  const promise=(async()=>{
@@ -18116,21 +18121,21 @@ async function followLoadHistory(force=false){
     const {data,error}=await db.from('follow_reports').select('id,unit_id,unit_name,document_date,generated_at,file_name,storage_path,item_count,rdi_ids,sent_on,sent_confirmed_at').order('generated_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+499);
     if(error)throw error;rows.push(...(data||[]));if(!data||data.length<500)break;
    }
-   if(epoch!==followSessionEpoch||!followAdmin())return;followHistory=rows.filter(r=>Array.isArray(r.rdi_ids)&&r.rdi_ids.length>0);followHistoryReady=true;followHistoryError='';
+   if(epoch!==followSessionEpoch||!followCanModule("rdi"))return;followHistory=rows.filter(r=>Array.isArray(r.rdi_ids)&&r.rdi_ids.length>0);followHistoryReady=true;followHistoryError='';
   }catch(e){if(epoch!==followSessionEpoch)return;followHistoryError='Não foi possível consultar o histórico de follow.';console.error(e);}
   finally{if(epoch===followSessionEpoch){followHistoryLoading=null;followUpdateBadges();if($('followHistoryDialog').open)followRenderHistory();}}
  })();
  followHistoryLoading=promise;return promise;
 }
 async function followOpenHistory(filter=null){
- if(!followAdmin())return;followHistoryFilter=filter;
+ if(!followCanModule("rdi"))return;followHistoryFilter=filter;
  const select=$('followHistoryUnit');select.replaceChildren();const all=document.createElement('option');all.value='';all.textContent='Todas as unidades';select.appendChild(all);
- allUnits.forEach(u=>{const o=document.createElement('option');o.value=u.id;o.textContent=u.name;select.appendChild(o);});select.value='';
+ allUnits.filter(u=>followCanUnit('rdi',u.id)).forEach(u=>{const o=document.createElement('option');o.value=u.id;o.textContent=u.name;select.appendChild(o);});select.value='';
  $('followHistoryHeading').textContent=filter?'Histórico de follow deste item':'Histórico de follow por unidade';
  $('followHistoryDialog').showModal();$('followHistoryList').textContent='Consultando histórico...';await followLoadHistory(true);followRenderHistory();
 }
 function followRenderHistory(){
- if(!followAdmin())return;const list=$('followHistoryList');list.replaceChildren();
+ if(!followCanModule("rdi"))return;const list=$('followHistoryList');list.replaceChildren();
  if(followHistoryError){list.textContent=followHistoryError;return;}
  const uid=$('followHistoryUnit').value;
  const rows=followHistory.filter(r=>(!uid||r.unit_id===uid)&&(!followHistoryFilter||r.rdi_ids?.includes(followHistoryFilter.id)));
@@ -18140,7 +18145,7 @@ function followRenderHistory(){
   const date=document.createElement('p');date.textContent='Data do follow: '+formatDate(report.document_date)+' • '+report.item_count+' demanda(s)';card.appendChild(date);
   const meta=document.createElement('p');meta.className='muted';meta.textContent='Gerado em '+new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'}).format(new Date(report.generated_at))+' • '+(report.sent_on?'Envio confirmado em '+formatDate(report.sent_on):'Envio não confirmado');card.appendChild(meta);
   const actions=document.createElement('div');actions.className='actions';const download=document.createElement('button');download.type='button';download.className='secondary';download.textContent='Baixar PDF arquivado';download.onclick=async()=>{
-   download.disabled=true;try{const {data,error}=await db.storage.from('follow-private').download(report.storage_path);if(error||!data)throw new Error('Não foi possível baixar o arquivo.');if(!followAdmin())return;followDownloadBlob(data,report.file_name);}catch(e){message($('followHistoryMessage'),e.message,'err');}finally{download.disabled=false;}
+   download.disabled=true;try{const {data,error}=await db.storage.from('follow-private').download(report.storage_path);if(error||!data)throw new Error('Não foi possível baixar o arquivo.');if(!followCanModule("rdi"))return;followDownloadBlob(data,report.file_name);}catch(e){message($('followHistoryMessage'),e.message,'err');}finally{download.disabled=false;}
   };actions.appendChild(download);
   if(!report.sent_on){const send=document.createElement('button');send.type='button';send.className='secondary';send.textContent='Confirmar envio ao cliente';send.onclick=()=>{
    followSendId=report.id;$('followSendDate').value=followToday();$('followSendDate').max=followToday();$('followSendUnit').textContent=report.unit_name+' • Follow de '+formatDate(report.document_date);$('followSendMessage').textContent='';$('followSendDialog').showModal();
@@ -18156,7 +18161,7 @@ $('followHistoryClose').onclick=()=>$('followHistoryDialog').close();
 $('followHistoryUnit').onchange=followRenderHistory;
 $('followSendCancel').onclick=()=>$('followSendDialog').close();
 $('followSendForm').onsubmit=async e=>{
- e.preventDefault();if(!followAdmin()||!followSendId)return;const id=followSendId,date=$('followSendDate').value,epoch=followSessionEpoch;
+ e.preventDefault();if(!followCanModule("rdi")||!followSendId)return;const id=followSendId,date=$('followSendDate').value,epoch=followSessionEpoch;
  if(!$('followSendDate').checkValidity()||!date||date>followToday()){message($('followSendMessage'),'Informe a data em que o envio foi realizado, sem data futura.','err');return;}
  $('followSendSubmit').disabled=true;
  try{const {data,error}=await db.rpc('confirm_follow_sent',{p_id:id,p_sent_on:date});if(error||!data?.sent_on)throw new Error(error?.message||'Envio não confirmado.');if(epoch!==followSessionEpoch)return;$('followSendDialog').close();await followLoadHistory(true);message($('followHistoryMessage'),'Confirmação de envio registrada. Nenhum e-mail foi enviado pelo sistema.','ok');}
