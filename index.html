@@ -16799,11 +16799,11 @@ function fillBudgetUnitControls(){
 async function loadBudgets(){
  fillBudgetUnitControls();
  $("newBudgetButton").classList.toggle("hidden",!hasAccess("orcamentos","insert"));
- const isBudgetAdmin=profile?.role==="admin";
- $("syncBudgetButton").classList.toggle("hidden",!isBudgetAdmin);
- $("budgetChooseFileButton").classList.toggle("hidden",!isBudgetAdmin);
- $("budgetSyncFileInfo").classList.toggle("hidden",!isBudgetAdmin);
- if(isBudgetAdmin && !$("budgetSyncFile").files?.length)$("syncBudgetButton").disabled=true;
+ const canBudgetSync=["admin","team"].includes(profile?.role) && (profile?.role==="admin" || hasAccess("orcamentos","view"));
+ $("syncBudgetButton").classList.toggle("hidden",!canBudgetSync);
+ $("budgetChooseFileButton").classList.toggle("hidden",!canBudgetSync);
+ $("budgetSyncFileInfo").classList.toggle("hidden",!canBudgetSync);
+ if(canBudgetSync && !$("budgetSyncFile").files?.length)$("syncBudgetButton").disabled=true;
  await loadBudgetSyncStatus();
 
 
@@ -16840,7 +16840,7 @@ async function loadBudgets(){
 async function loadBudgetSyncStatus(){
  const info=$("budgetSyncInfo");
  if(!info)return;
- if(profile?.role!=="admin"){
+ if(!["admin","team"].includes(profile?.role) || (profile?.role==="team"&&!hasAccess("orcamentos","view"))){
   info.textContent="";
   info.classList.add("hidden");
   return;
@@ -16872,7 +16872,7 @@ async function loadBudgetSyncStatus(){
 
 
 async function syncBudgetsNow(){
- if(profile?.role!=="admin")return;
+ if(!["admin","team"].includes(profile?.role) || (profile?.role==="team"&&!hasAccess("orcamentos","view")))return;
  const file=$("budgetSyncFile").files?.[0];
  if(!file){
   message($("appMessage"),"Selecione primeiro a planilha Excel (.xlsx).","err");
