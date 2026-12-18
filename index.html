@@ -3048,8 +3048,8 @@ main{max-width:1580px;padding:18px 20px 60px}
 <div class="muted" style="margin-top:5px">O orçamento será considerado aprovado somente quando este campo contiver um número de pedido.</div>
 </div>
 <div class="full" id="budgetEvidenceSection">
- <h3 style="margin-bottom:6px">Evidências fotográficas do problema</h3>
- <p class="muted">Até quatro fotos (JPG, PNG ou WEBP). Até quatro fotos são utilizadas no Follow PDF, em uma única página por orçamento. Cadastre ao menos duas fotos para gerar o Follow. As evidências permanecem após sincronização do Excel.</p>
+ <h3 style="margin-bottom:6px">Evidências fotográficas — equipamento, anomalia e correção</h3>
+ <p class="muted">Até cinco fotos (JPG, PNG ou WEBP), na ordem: 1. Equipamento / instalação; 2. Problema / anomalia; 3. Detalhe do problema; 4. Correção feita; 5. Detalhe da correção feita. O Follow apresenta as fotos cadastradas em uma única página por orçamento. Cadastre ao menos duas fotos para gerar o Follow. As evidências permanecem após sincronização do Excel.</p>
  <div id="budgetEvidenceGrid" class="budget-evidence-grid"></div>
  <p id="budgetEvidenceMessage" role="status" class="muted"></p>
 </div>
@@ -4545,7 +4545,7 @@ main{max-width:1580px;padding:18px 20px 60px}
 
 <dialog id="budgetFollowDialog" class="budget-follow-dialog" aria-labelledby="budgetFollowTitle">
   <h2 id="budgetFollowTitle">Follow Executivo de Orçamentos</h2>
-  <p class="muted">Revise os orçamentos selecionados. Cada unidade gera um PDF próprio, sem capa, com uma página por orçamento e até quatro fotos do problema por item.</p>
+  <p class="muted">Revise os orçamentos selecionados. Cada unidade gera um PDF próprio, sem capa, com uma página por orçamento e até cinco fotos, na sequência de equipamento, problema e correção.</p>
   <label for="budgetFollowDate">Data do follow</label>
   <input id="budgetFollowDate" type="date" required>
   <div id="budgetFollowReview"></div>
@@ -17180,15 +17180,23 @@ let budgetEvidenceToken=0;
 let budgetEvidenceOriginal=[];
 let budgetEvidenceLoading=false;
 const budgetPhotoBucket='budget-photos';
+const budgetEvidenceLabels=[
+ 'Equipamento / instalação',
+ 'Problema / anomalia',
+ 'Detalhe do problema',
+ 'Correção feita',
+ 'Detalhe da correção feita'
+];
 function budgetEvidenceUi(){
  const grid=$('budgetEvidenceGrid');grid.replaceChildren();
- for(let slot=1;slot<=4;slot++){
+ for(let slot=1;slot<=5;slot++){
   const item=document.createElement('div');item.className='budget-evidence-slot';item.dataset.slot=String(slot);
-  item.innerHTML=`<strong>Foto ${slot}${slot<=2?' — principal':' — complementar'}</strong>
+  const title=budgetEvidenceLabels[slot-1];
+  item.innerHTML=`<strong>Foto ${slot} — ${title}</strong>
    <img class="budget-evidence-preview hidden" alt="Prévia da foto ${slot}">
    <p class="muted budget-evidence-state">Nenhuma foto cadastrada.</p>
    <label>Selecionar ou substituir imagem<input type="file" accept="image/jpeg,image/png,image/webp" class="budget-evidence-file"></label>
-   <label>Legenda<input type="text" maxlength="180" class="budget-evidence-caption" placeholder="Descreva o problema registrado na foto"></label>
+   <label>Legenda complementar (opcional)<input type="text" maxlength="180" class="budget-evidence-caption" placeholder="${title} — observações técnicas"></label>
    <label class="photo-remove"><input type="checkbox" class="budget-evidence-remove"> Excluir fotografia existente</label>`;
   const input=item.querySelector('.budget-evidence-file');
   input.addEventListener('change',()=>{
@@ -17275,7 +17283,7 @@ async function budgetFollowPhotos(rows){
  const missing=rows.filter(r=>(result.get(r.id)||[]).length<2);
  if(missing.length)throw new Error('Cadastre ao menos duas fotografias em Editar para: '+missing.map(r=>'orçamento '+r.quote_number).join(', ')+'.');
  for(const [id,photos] of result){
-  for(const p of photos.slice(0,4)){
+  for(const p of photos.slice(0,5)){
    const {data:blob,error:downloadError}=await db.storage.from(budgetPhotoBucket).download(p.storage_path);
    if(downloadError||!blob)throw new Error('Não foi possível carregar uma foto do orçamento. Confira seu acesso.');
    p.dataUrl=await budgetPhotoToDataUrl(blob);
@@ -17768,18 +17776,20 @@ function budgetFollowPdf(group,date){
   if(scopeSize<6.75)scopeSize=6.75;
   print(scope,14,140,W,scopeSize,false,[29,54,71],Math.floor(25/(scopeSize*.42)));
   line(14,168,196,168);
-  const photos=(group.photos?.get(r.id)||[]).slice(0,4);
-  print('EVIDÊNCIAS FOTOGRÁFICAS DO PROBLEMA',14,174,W,9.5,true);
-  // Grade 2 x 2: até quatro fotografias com legendas individuais.
-  const positions=[[14,179],[109,179],[14,230],[109,230]];
-  photos.forEach((p,j)=>{
-   const [x,y]=positions[j],w=87,h=41;
+  const photos=(group.photos?.get(r.id)||[]).slice(0,5);
+  print('REGISTRO FOTOGRÁFICO — EQUIPAMENTO, PROBLEMA E CORREÇÃO',14,174,W,8.6,true);
+  // Uma única página A4: até cinco imagens em três linhas, mantendo a ordem dos slots.
+  const positions=[[14,179],[109,179],[14,213],[109,213],[61.5,247]];
+  photos.forEach(p=>{
+   const [x,y]=positions[Number(p.slot)-1]||positions[0],w=87,h=25;
    doc.setFillColor(243,247,250);doc.roundedRect(x,y,w,h,1.5,1.5,'F');
    const props=doc.getImageProperties(p.dataUrl);
    const fit=Math.min((w-2)/props.width,(h-2)/props.height);
    const iw=props.width*fit,ih=props.height*fit;
    doc.addImage(p.dataUrl,'JPEG',x+(w-iw)/2,y+(h-ih)/2,iw,ih);
-   print(p.caption||'Foto '+p.slot,x,y+45,w,7.3,false,[60,86,102],1);
+   const label='Foto '+p.slot+' — '+(budgetEvidenceLabels[p.slot-1]||'Evidência');
+   print(label,x,y+28,w,7,true,[60,86,102],1);
+   if(p.caption?.trim())print(p.caption.trim(),x,y+31,w,6.5,false,[60,86,102],1);
   });
   line(14,282,196,282);
   print('Rede Américas | Gestão de Manutenção',14,289,153,8,false,[100,119,131],1);
